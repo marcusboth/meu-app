@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { MAX_QTY, productById, shippingCents } from "@/lib/products";
 
@@ -8,6 +8,30 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
+
+// Fingerprint pseudonimizado: HMAC de IP + User-Agent + Accept-Language.
+// Sem FINGERPRINT_SECRET definido, retorna null (um hash sem segredo seria fraco).
+function requestFingerprint(headers: Headers): string | null {
+  const secret = process.env.FINGERPRINT_SECRET;
+  if (!secret) return null;
+  const raw = [
+    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "",
+    headers.get("user-agent") ?? "",
+    headers.get("accept-language") ?? "",
+  ].join("|");
+  return createHmac("sha256", secret).update(raw).digest("hex").slice(0, 16);
+}
+
+// Geolocalização aproximada (baseada em IP) pelos headers que o CloudFront
+// repassa ao Amplify. Só país, região e cidade: latitude/longitude ficam de fora
+// de propósito (minimização de dados, LGPD). Qualquer campo pode vir ausente.
+function requestGeo(headers: Headers) {
+  return {
+    country: headers.get("cloudfront-viewer-country"),
+    region: headers.get("cloudfront-viewer-country-region"),
+    city: headers.get("cloudfront-viewer-city"),
+  };
+}
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -46,16 +70,32 @@ export async function POST(request: Request) {
   }
 
   const shipping = shippingCents(subtotalCents);
+  const totalCents = subtotalCents + shipping;
+  const orderId = `VD-${randomUUID().slice(0, 8).toUpperCase()}`;
+
+  // Log estruturado (JSON em uma linha) para o CloudWatch Logs.
+  // Não grava nome, e-mail nem IP em texto puro.
+  console.log(
+    JSON.stringify({
+      event: "checkout_created",
+      orderId,
+      payment: body.payment,
+      totalCents,
+      itemCount: items.length,
+      fingerprint: requestFingerprint(request.headers),
+      geo: requestGeo(request.headers),
+    }),
+  );
 
   // TODO (produção): criar a cobrança no gateway (Pix, cartão), gravar o pedido
   // no banco e só então responder. Aqui o pedido é apenas simulado.
   return NextResponse.json(
     {
-      orderId: `VD-${randomUUID().slice(0, 8).toUpperCase()}`,
+      orderId,
       status: "awaiting_payment",
       subtotalCents,
       shippingCents: shipping,
-      totalCents: subtotalCents + shipping,
+      totalCents,
       items,
     },
     { status: 201 },
