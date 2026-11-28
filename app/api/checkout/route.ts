@@ -25,14 +25,23 @@ function requestFingerprint(headers: Headers): string | null {
 // Geolocalização aproximada (baseada em IP) pelos headers que o CloudFront
 // repassa ao Amplify. Só país, região e cidade: latitude/longitude ficam de fora
 // de propósito (minimização de dados, LGPD). Qualquer campo pode vir ausente.
+const toNumber = (v: string | null): number | null => {
+  if (v === null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+// Geolocalização aproximada (baseada em IP) pelos headers que o CloudFront
+// repassa ao Amplify. Qualquer campo pode vir ausente (null).
 function requestGeo(headers: Headers) {
   return {
     country: headers.get("cloudfront-viewer-country"),
     region: headers.get("cloudfront-viewer-country-region"),
     city: headers.get("cloudfront-viewer-city"),
+    latitude: toNumber(headers.get("cloudfront-viewer-latitude")),
+    longitude: toNumber(headers.get("cloudfront-viewer-longitude")),
   };
 }
-
 export async function POST(request: Request) {
   let body: unknown;
   try {
